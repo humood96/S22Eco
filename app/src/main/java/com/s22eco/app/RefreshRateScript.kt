@@ -1,6 +1,7 @@
 package com.s22eco.app
 
 import android.content.Context
+import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -65,30 +66,19 @@ done
         return file
     }
 
-    private fun runSu(command: String): Pair<Boolean, String> {
-        return try {
-            val process = ProcessBuilder("su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            val output = process.inputStream.bufferedReader().readText().trim()
-            val code = process.waitFor()
-            (code == 0) to output
-        } catch (e: Exception) {
-            false to (e.message ?: "su error")
-        }
-    }
-
     suspend fun getActiveHz(context: Context): Int? = withContext(Dispatchers.IO) {
+        if (!Shell.getShell().isRoot) return@withContext null
         val pidPath = pidFile(context).absolutePath
-        val (ok, out) = runSu(
+        val res = Shell.cmd(
             "if [ -f '$pidPath' ]; then " +
-                "p=${'$'}(cat '$pidPath'); " +
+                "p=$(cat '$pidPath'); " +
                 "if kill -0 \"${'$'}p\" 2>/dev/null; then " +
                     "tr '\\0' ' ' < /proc/${'$'}p/cmdline 2>/dev/null; " +
                 "fi; " +
             "fi"
-        )
-        if (!ok || out.isBlank()) return@withContext null
+        ).exec()
+        val out = res.out.joinToString(" ").trim()
+        if (!res.isSuccess || out.isBlank()) return@withContext null
         val match = Regex("""maxhz_custom\.sh\s+(\d+)""").find(out)
         match?.groupValues?.getOrNull(1)?.toIntOrNull()
     }
@@ -99,27 +89,28 @@ done
         idleHz: Int,
         aodHz: Int
     ): Boolean = withContext(Dispatchers.IO) {
+        if (!Shell.getShell().isRoot) return@withContext false
         val script = ensureScript(context)
         val scriptPath = script.absolutePath
         val pidPath = pidFile(context).absolutePath
-        val cmd = buildString {
-            append("if [ -f '$pidPath' ]; then kill ${'$'}(cat '$pidPath') 2>/dev/null; fi; ")
-            append("pkill -f '[m]axhz_custom.sh' 2>/dev/null; ")
-            append("chmod 755 '$scriptPath'; ")
-            append("nohup sh '$scriptPath' $peakHz $idleHz $aodHz >/dev/null 2>&1 & ")
-            append("echo ${'$'}! > '$pidPath'")
-        }
-        runSu(cmd).first
+        val res = Shell.cmd(
+            "if [ -f '$pidPath' ]; then kill $(cat '$pidPath') 2>/dev/null; fi",
+            "pkill -f '[m]axhz_custom.sh' 2>/dev/null",
+            "chmod 755 '$scriptPath'",
+            "nohup sh '$scriptPath' $peakHz $idleHz $aodHz >/dev/null 2>&1 & echo $! > '$pidPath'"
+        ).exec()
+        res.isSuccess
     }
 
     suspend fun stop(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!Shell.getShell().isRoot) return@withContext false
         val pidPath = pidFile(context).absolutePath
-        val cmd = buildString {
-            append("if [ -f '$pidPath' ]; then kill ${'$'}(cat '$pidPath') 2>/dev/null; rm -f '$pidPath'; fi; ")
-            append("pkill -f '[m]axhz_custom.sh' 2>/dev/null; ")
-            append("settings delete system min_refresh_rate >/dev/null 2>&1; ")
-            append("settings delete system peak_refresh_rate >/dev/null 2>&1")
-        }
-        runSu(cmd).first
+        val res = Shell.cmd(
+            "if [ -f '$pidPath' ]; then kill $(cat '$pidPath') 2>/dev/null; rm -f '$pidPath'; fi",
+            "pkill -f '[m]axhz_custom.sh' 2>/dev/null",
+            "settings delete system min_refresh_rate >/dev/null 2>&1",
+            "settings delete system peak_refresh_rate >/dev/null 2>&1"
+        ).exec()
+        res.isSuccess
     }
 }
