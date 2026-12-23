@@ -1,10 +1,14 @@
 package com.s22eco.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +66,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -92,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -132,16 +138,36 @@ private fun S22EcoRootScreen() {
     val s = stringsFor(lang)
     val layoutDir = if (lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
 
+    val hzCaps = remember { HzHelper.detectCaps(context) }
+
     var tab by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(StatusSnapshot()) }
     var apps by remember { mutableStateOf(AppPrefs.getAllApps(context)) }
-        var appStates by remember {
+    var appStates by remember {
         mutableStateOf(emptyMap<String, AppRuntimeState>())
     }
+    var activeHz by remember { mutableStateOf<Int?>(null) }
+    var showStatusBarHz by remember { mutableStateOf(false) }
     var diagText by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showStatusBarHz = true
+            activeHz?.let { HzHelper.showHzNotification(context, it, lang == "ar") }
+        } else {
+            showStatusBarHz = false
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (lang == "ar") "لم يتم منح صلاحية الإشعارات" else "Notification permission denied"
+                )
+            }
+        }
+    }
 
     fun refreshAll() {
         scope.launch {
@@ -149,6 +175,17 @@ private fun S22EcoRootScreen() {
             status = RootHelper.readStatus()
             if (status.isRoot) {
                 appStates = RootHelper.readAppStates(apps)
+                activeHz = RefreshRateScript.getActiveHz(context)
+                if (showStatusBarHz) {
+                    val hz = activeHz
+                    if (hz != null) {
+                        HzHelper.showHzNotification(context, hz, lang == "ar")
+                    } else {
+                        HzHelper.hideHzNotification(context)
+                    }
+                }
+            } else {
+                activeHz = null
             }
             busy = false
         }
@@ -172,6 +209,9 @@ private fun S22EcoRootScreen() {
                             val next = if (lang == "ar") "en" else "ar"
                             lang = next
                             AppPrefs.setLanguage(context, next)
+                            if (showStatusBarHz) {
+                                activeHz?.let { HzHelper.showHzNotification(context, it, next == "ar") }
+                            }
                         }) {
                             Text(s.langToggle, fontWeight = FontWeight.Bold)
                         }
@@ -218,6 +258,63 @@ private fun S22EcoRootScreen() {
                         s = s,
                         status = status,
                         busy = busy,
+                        hzCaps = hzCaps,
+                        activeHz = activeHz,
+                        showStatusBarHz = showStatusBarHz,
+                        onToggleStatusBar = { enable ->
+                            if (!enable) {
+                                showStatusBarHz = false
+                                HzHelper.hideHzNotification(context)
+                            } else {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        showStatusBarHz = true
+                                        activeHz?.let {
+                                            HzHelper.showHzNotification(context, it, lang == "ar")
+                                        }
+                                    } else {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    showStatusBarHz = true
+                                    activeHz?.let {
+                                        HzHelper.showHzNotification(context, it, lang == "ar")
+                                    }
+                                }
+                            }
+                        },
+                        onApplyHz = { peakHz, idleHz, aodHz ->
+                            scope.launch {
+                                busy = true
+                                val ok = RefreshRateScript.start(context, peakHz, idleHz, aodHz)
+                                activeHz = if (ok) peakHz else RefreshRateScript.getActiveHz(context)
+                                if (ok && showStatusBarHz) {
+                                    HzHelper.showHzNotification(context, peakHz, lang == "ar")
+                                }
+                                busy = false
+                                snackbarHostState.showSnackbar(
+                                    if (ok) s.appliedMsg else s.actionFailed
+                                )
+                            }
+                        },
+                        onStopHz = {
+                            scope.launch {
+                                busy = true
+                                val ok = RefreshRateScript.stop(context)
+                                if (ok) {
+                                    activeHz = null
+                                    HzHelper.hideHzNotification(context)
+                                }
+                                busy = false
+                                snackbarHostState.showSnackbar(
+                                    if (ok) s.appliedMsg else s.actionFailed
+                                )
+                            }
+                        },
                         onApplyProfile = { profile ->
                             scope.launch {
                                 busy = true
@@ -364,6 +461,12 @@ private fun HomeTab(
     s: AppStrings,
     status: StatusSnapshot,
     busy: Boolean,
+    hzCaps: DeviceHzCaps,
+    activeHz: Int?,
+    showStatusBarHz: Boolean,
+    onToggleStatusBar: (Boolean) -> Unit,
+    onApplyHz: (peakHz: Int, idleHz: Int, aodHz: Int) -> Unit,
+    onStopHz: () -> Unit,
     onApplyProfile: (PowerProfile) -> Unit,
     onResetClick: () -> Unit
 ) {
@@ -426,6 +529,17 @@ private fun HomeTab(
             onClick = { onApplyProfile(PowerProfile.STOCK) }
         )
 
+        RefreshRateCard(
+            lang = lang,
+            caps = hzCaps,
+            activeHz = activeHz,
+            showStatusBarHz = showStatusBarHz,
+            enabled = status.isRoot && !busy,
+            onToggleStatusBar = onToggleStatusBar,
+            onApplyHz = onApplyHz,
+            onStopHz = onStopHz
+        )
+
         Spacer(Modifier.height(4.dp))
 
         Text(
@@ -482,6 +596,191 @@ private fun HomeTab(
             Icon(Icons.Rounded.RestartAlt, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(s.resetStatsBtn)
+        }
+    }
+}
+
+@Composable
+private fun RefreshRateCard(
+    lang: String,
+    caps: DeviceHzCaps,
+    activeHz: Int?,
+    showStatusBarHz: Boolean,
+    enabled: Boolean,
+    onToggleStatusBar: (Boolean) -> Unit,
+    onApplyHz: (peakHz: Int, idleHz: Int, aodHz: Int) -> Unit,
+    onStopHz: () -> Unit
+) {
+    val isAr = lang == "ar"
+    val peakOptions = remember(caps) {
+        caps.supportedRates.filter { it >= 60 }.ifEmpty { listOf(caps.maxHz) }
+    }
+    var selectedPeak by remember(caps) {
+        mutableIntStateOf(
+            when {
+                activeHz != null && activeHz in peakOptions -> activeHz
+                caps.supports96Hz -> 96
+                else -> caps.maxHz
+            }
+        )
+    }
+    val idleOptions = remember(caps, selectedPeak) {
+        caps.supportedRates.filter { it <= selectedPeak }.ifEmpty { listOf(caps.minHz) }
+    }
+    var selectedIdle by remember(idleOptions) {
+        mutableIntStateOf(
+            when {
+                60 in idleOptions -> 60
+                else -> idleOptions.first()
+            }
+        )
+    }
+    val aodHz = if (caps.supports10Hz) 10 else caps.minHz
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isAr) "تردد الشاشة (تلقائي)" else "Refresh Rate (Auto)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = activeHz?.let { "${it} Hz (${caps.minHz}–${caps.maxHz})" }
+                            ?: "${caps.minHz}–${caps.maxHz} Hz",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (activeHz != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
+            Text(
+                text = if (isAr) "تردد التصفح:" else "Browsing Hz:",
+                style = MaterialTheme.typography.labelMedium
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                peakOptions.forEach { hz ->
+                    FilterChip(
+                        selected = selectedPeak == hz,
+                        onClick = { selectedPeak = hz },
+                        enabled = enabled,
+                        label = { Text("${hz}Hz", fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            Text(
+                text = if (isAr) "تردد التوقف عن اللمس / التكيّفي:" else "Idle / Adaptive Min Hz:",
+                style = MaterialTheme.typography.labelMedium
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                idleOptions.forEach { hz ->
+                    FilterChip(
+                        selected = selectedIdle == hz,
+                        onClick = { selectedIdle = hz },
+                        enabled = enabled,
+                        label = { Text("${hz}Hz", fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            Text(
+                text = if (isAr) {
+                    "عند انطفاء الشاشة: ${aodHz}Hz" +
+                        if (caps.supports10Hz) " (مدعوم)" else " (أقل تردد متاح)"
+                } else {
+                    "Screen off / AOD: ${aodHz}Hz" +
+                        if (caps.supports10Hz) " (supported)" else " (lowest available)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (selectedPeak in 94..98 && caps.isSamsung) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isAr) {
+                            "ملاحظة: بعض هواتف سامسونج لا تدعم تردد 96Hz في وضع توفير الطاقة؛ قد يكون غير مستقر ويمكن أن تومض الشاشة عند التفعيل."
+                        } else {
+                            "Note: Some Samsung devices do not support 96Hz reliably in Power Save mode; it may be unstable and cause screen flickering."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isAr) "إظهار التردد بجانب الساعة" else "Show Hz in status bar",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isAr) {
+                            "اختياري — يتطلب منح صلاحية الإشعارات (لا يحتاج قراءة الإشعارات)."
+                        } else {
+                            "Optional — requires notification permission (not notification access)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = showStatusBarHz,
+                    onCheckedChange = onToggleStatusBar
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onApplyHz(selectedPeak, selectedIdle, aodHz) },
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isAr) "تطبيق" else "Apply")
+                }
+                OutlinedButton(
+                    onClick = onStopHz,
+                    enabled = enabled && activeHz != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isAr) "إيقاف" else "Stop")
+                }
+            }
         }
     }
 }
