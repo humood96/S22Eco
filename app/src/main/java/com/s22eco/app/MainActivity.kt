@@ -136,7 +136,9 @@ private fun S22EcoRootScreen() {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(StatusSnapshot()) }
     var apps by remember { mutableStateOf(AppPrefs.getAllApps(context)) }
-    var appStates by remember { mutableStateOf>(emptyMap()) }
+    var appStates by remember {
+    mutableStateOf<Map<String, AppRuntimeState>>(emptyMap())
+}
     var diagText by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
