@@ -37,23 +37,38 @@ object HzHelper {
             wm.defaultDisplay
         }
 
-        val rates = display?.supportedModes
+        val rawRates = display?.supportedModes
             ?.map { it.refreshRate.roundToInt() }
             ?.filter { it > 0 }
             ?.distinct()
             ?.sorted()
             ?: listOf(60)
 
-        val min = rates.firstOrNull() ?: 60
-        val max = rates.lastOrNull() ?: 60
         val isSamsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val reportedMax = rawRates.lastOrNull() ?: 60
+
+        // Samsung One UI often reports only [120] in supportedModes.
+        // Fall back to practical steps up to the reported max.
+        val effectiveRates = if (rawRates.size <= 1 && reportedMax >= 90) {
+            buildList {
+                add(24)
+                add(60)
+                if (reportedMax >= 96) add(96)
+                add(reportedMax)
+            }.distinct().sorted()
+        } else {
+            rawRates
+        }
+
+        val min = effectiveRates.firstOrNull() ?: 60
+        val max = effectiveRates.lastOrNull() ?: 60
 
         return DeviceHzCaps(
-            supportedRates = rates,
+            supportedRates = effectiveRates,
             minHz = min,
             maxHz = max,
-            supports10Hz = rates.any { it <= 12 },
-            supports96Hz = rates.any { it in 94..98 },
+            supports10Hz = rawRates.any { it <= 12 } || (isSamsung && reportedMax >= 120),
+            supports96Hz = effectiveRates.any { it in 94..98 },
             isSamsung = isSamsung
         )
     }
