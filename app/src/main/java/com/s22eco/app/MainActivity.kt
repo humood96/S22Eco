@@ -137,8 +137,8 @@ private fun S22EcoRootScreen() {
     var status by remember { mutableStateOf(StatusSnapshot()) }
     var apps by remember { mutableStateOf(AppPrefs.getAllApps(context)) }
     var appStates by remember {
-    mutableStateOf<Map<String, AppRuntimeState>>(emptyMap())
-}
+        mutableStateOf>(emptyMap())
+    }
     var diagText by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
@@ -214,6 +214,7 @@ private fun S22EcoRootScreen() {
                 }
                 when (tab) {
                     0 -> HomeTab(
+                        lang = lang,
                         s = s,
                         status = status,
                         busy = busy,
@@ -359,12 +360,29 @@ private fun S22EcoRootScreen() {
 
 @Composable
 private fun HomeTab(
+    lang: String,
     s: AppStrings,
     status: StatusSnapshot,
     busy: Boolean,
     onApplyProfile: (PowerProfile) -> Unit,
     onResetClick: () -> Unit
 ) {
+    val ecoDesc = DeviceDetector.formatTargetsSummary(
+        status.deviceProfile.eco,
+        status.deviceProfile.gpuBackend,
+        lang
+    )
+    val maxEcoDesc = DeviceDetector.formatTargetsSummary(
+        status.deviceProfile.maxEco,
+        status.deviceProfile.gpuBackend,
+        lang
+    )
+    val stockDesc = DeviceDetector.formatTargetsSummary(
+        status.deviceProfile.stock,
+        status.deviceProfile.gpuBackend,
+        lang
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -383,7 +401,7 @@ private fun HomeTab(
 
         ProfileButtonCard(
             title = s.profileEco,
-            desc = s.profileEcoDesc,
+            desc = ecoDesc,
             icon = Icons.Rounded.Eco,
             active = status.activeProfile == PowerProfile.ECO,
             enabled = status.isRoot && !busy,
@@ -392,7 +410,7 @@ private fun HomeTab(
 
         ProfileButtonCard(
             title = s.profileMaxEco,
-            desc = s.profileMaxEcoDesc,
+            desc = maxEcoDesc,
             icon = Icons.Rounded.BatterySaver,
             active = status.activeProfile == PowerProfile.MAX_ECO,
             enabled = status.isRoot && !busy,
@@ -401,7 +419,7 @@ private fun HomeTab(
 
         ProfileButtonCard(
             title = s.profileStock,
-            desc = s.profileStockDesc,
+            desc = stockDesc,
             icon = Icons.Rounded.Speed,
             active = status.activeProfile == PowerProfile.STOCK,
             enabled = status.isRoot && !busy,
@@ -422,16 +440,28 @@ private fun HomeTab(
                 StatusRow(s.cpuPolicy4, formatGhz(status.policy4))
                 StatusRow(s.cpuPolicy7, formatGhz(status.policy7))
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                StatusRow(
-                    s.gpuLevel,
-                    buildString {
+                val gpuValue = when {
+                    !status.isRoot -> "—"
+                    status.deviceProfile.gpuBackend == GpuBackend.NONE ->
+                        if (lang == "ar") "غير متوفر" else "N/A"
+                    status.deviceProfile.gpuBackend == GpuBackend.KGSL -> buildString {
                         append(status.gpuMaxPwrLevel?.toString() ?: "—")
                         status.gpuDevfreqMax?.let {
                             append(" (${it / 1_000_000} MHz)")
                         }
                     }
+                    else -> status.gpuDevfreqMax?.let { "${it / 1_000_000} MHz" } ?: "—"
+                }
+                StatusRow(
+                    label = s.gpuLevel,
+                    value = gpuValue,
+                    ltrValue = status.deviceProfile.gpuBackend != GpuBackend.NONE
                 )
-                StatusRow(s.lowPowerLabel, if (status.lowPower) s.on else s.off)
+                StatusRow(
+                    label = s.lowPowerLabel,
+                    value = if (status.lowPower) s.on else s.off,
+                    ltrValue = false
+                )
                 StatusRow(s.rendererLabel, status.renderer ?: "—")
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 StatusRow(s.batteryLabel, status.batteryLevel?.let { "$it%" } ?: "—")
@@ -493,6 +523,94 @@ private fun RootBanner(s: AppStrings, isRoot: Boolean) {
 }
 
 @Composable
+private fun DeviceInfoCard(lang: String, profile: DeviceProfile) {
+    val isAr = lang == "ar"
+    val isGpuKnown = profile.gpuBackend != GpuBackend.NONE
+    val gpuBackendLabel = when (profile.gpuBackend) {
+        GpuBackend.KGSL -> "Adreno (kgsl-3d0)"
+        GpuBackend.EXYNOS_SYSFS -> "Exynos / Xclipse (gpu)"
+        GpuBackend.DEVFREQ -> "GPU (devfreq)"
+        GpuBackend.NONE -> if (isAr) "غير متوفر على هذا الكيرنل" else "Not exposed"
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = profile.marketingName.ifBlank { Build.MODEL.orEmpty() },
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = profile.modelCode.ifBlank { Build.MODEL.orEmpty() },
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isAr) "المعالج:" else "SoC:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = profile.socName.ifBlank { "—" },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isAr) "التحكم في GPU:" else "GPU Ctrl:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                )
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (isGpuKnown) LayoutDirection.Ltr else LocalLayoutDirection.current
+                ) {
+                    Text(
+                        text = gpuBackendLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProfileButtonCard(
     title: String,
     desc: String,
@@ -505,6 +623,11 @@ private fun ProfileButtonCard(
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val descDir = if (desc.contains("•") || desc.contains(":")) {
+        LayoutDirection.Ltr
+    } else {
+        LocalLayoutDirection.current
     }
     Card(
         onClick = onClick,
@@ -525,7 +648,13 @@ private fun ProfileButtonCard(
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CompositionLocalProvider(LocalLayoutDirection provides descDir) {
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             if (active) {
                 Icon(Icons.Rounded.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -535,15 +664,27 @@ private fun ProfileButtonCard(
 }
 
 @Composable
-private fun StatusRow(label: String, value: String) {
+private fun StatusRow(label: String, value: String, ltrValue: Boolean = true) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        val dir = if (ltrValue) LayoutDirection.Ltr else LocalLayoutDirection.current
+        CompositionLocalProvider(LocalLayoutDirection provides dir) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
     }
 }
 
