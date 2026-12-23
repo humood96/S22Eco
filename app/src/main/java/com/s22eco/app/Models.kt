@@ -57,7 +57,8 @@ data class StatusSnapshot(
     val batteryTempC: Float? = null,
     val batteryCycles: Int? = null,
     val batteryProtection: Int? = null,
-    val activeProfile: PowerProfile? = null
+    val activeProfile: PowerProfile? = null,
+    val deviceProfile: DeviceProfile = DeviceProfile()
 )
 
 data class CommandResult(
