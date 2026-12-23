@@ -373,6 +373,7 @@ private fun HomeTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         RootBanner(s = s, isRoot = status.isRoot)
+        DeviceInfoCard(lang = lang, profile = status.deviceProfile)
 
         Text(
             text = s.profilesTitle,
