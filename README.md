@@ -18,4 +18,8 @@ Built with **Jetpack Compose** and **Material 3**, it offers one-tap CPU/GPU pow
 - Features like Secure Folder (`u150`), Dual Messenger (`u95`), battery cycle count, and battery protection readout depend on Samsung/vendor firmware and may show as unavailable on other brands.
 - Current CPU cluster handling targets up to three clusters (little, mid, big); devices with four clusters may leave an extra mid cluster uncapped.
 - Frequency and GPU limits are applied via sysfs at runtime and typically reset after a reboot.
-![S22 Eco Screenshot](Screenshot_20261223_175243_S22 Eco.jpg)
+
+### Screenshot
+
+<img src="Screenshot_20261223_175243_S22%20Eco.jpg" width="260" alt="S22 Eco Screenshot" />
+
