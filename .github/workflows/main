@@ -1,9 +1,0 @@
-- name: Build release APK
-        run: gradle assembleRelease --no-daemon --stacktrace
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: S22Eco-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
